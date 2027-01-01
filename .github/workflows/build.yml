@@ -1,4 +1,4 @@
-name: Build SKY WARRIOR 3D (Windows EXE)
+name: Build SKY WARRIOR 3D (ONEDIR)
 
 on:
   push:
@@ -23,12 +23,18 @@ jobs:
         python -m pip install --upgrade pip
         pip install -r requirements.txt
 
-    - name: Build Executable with PyInstaller
-      run: |
-        pyinstaller --noconfirm --onefile --windowed --name "SKY_WARRIOR_3D" --collect-all ursina --collect-all panda3d main.py
+    - name: Generate audio and flag assets
+      run: python gen_assets.py
 
-    - name: Upload EXE Artifact
+    - name: Build ONEDIR Executable
+      run: |
+        pyinstaller --noconfirm --onedir --windowed --noupx --name "SKY_WARRIOR_3D" --icon "assets/app_icon.ico" --add-data "assets;assets" --collect-all ursina --collect-all panda3d main.py
+
+    - name: Zip build
+      run: Compress-Archive -Path dist\SKY_WARRIOR_3D\* -DestinationPath SKY_WARRIOR_3D-win64.zip -Force
+
+    - name: Upload Artifact
       uses: actions/upload-artifact@v4
       with:
-        name: SKY_WARRIOR_3D-Windows
-        path: dist/SKY_WARRIOR_3D.exe
+        name: SKY_WARRIOR_3D-Windows-ZIP
+        path: SKY_WARRIOR_3D-win64.zip

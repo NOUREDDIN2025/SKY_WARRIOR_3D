@@ -1,2 +1,4 @@
 ursina
+pillow
+numpy
 pyinstaller

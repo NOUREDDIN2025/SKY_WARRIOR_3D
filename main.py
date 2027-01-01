@@ -1,149 +1,194 @@
 from ursina import *
-import random
+import random, os
 
-app = Ursina()
+def main():
+    app = Ursina()
 
-window.title = "SKY WARRIOR 3D"
-window.color = color.rgb(120,180,220)
-window.borderless = False
-window.fullscreen = False
+    window.title = "SKY WARRIOR 3D - DZ Edition"
+    window.borderless = False
+    window.fullscreen = False
+    window.vsync = True
+    window.exit_button.visible = False
 
-random.seed(15)
+    icon_path = os.path.join("assets", "app_icon.ico")
+    if os.path.exists(icon_path):
+        try:
+            window.icon = icon_path
+        except Exception:
+            pass
 
-# WORLD
-Sky()
+    flag_tex = "assets/algeria_flag.png" if os.path.exists("assets/algeria_flag.png") else None
 
-ground = Entity(
-    model='plane',
-    scale=(1200,1,1200),
-    position=(0,-10,0),
-    color=color.rgb(190,145,85),
-    texture='white_cube',
-    texture_scale=(100,100),
-    collider='box'
-)
+    # أصوات إطلاق النار والانفجار (مع حماية إن لم توجد)
+    def load_snd(name):
+        p = os.path.join("assets", name)
+        return Audio(p, autoplay=False) if os.path.exists(p) else None
 
-# Mountains
-for i in range(90):
-    x=random.randint(-550,550)
-    z=random.randint(-550,550)
-    h=random.randint(15,65)
+    snd_laser = load_snd("laser.wav")
+    snd_missile = load_snd("missile.wav")
+    snd_explode = load_snd("explosion.wav")
 
-    Entity(
-        model='cone',
-        position=(x,-10,z),
-        scale=(random.randint(30,90),h,random.randint(30,90)),
-        color=color.rgb(125,100,75)
+    # إعدادات المراحل الثلاث (كل مرحلة أسرع وأكثر أهدافاً ومناورات)
+    STAGES = [
+        {"name": "STAGE 1: SAHARA PATROL",  "targets": 12, "enemy_speed": 10, "sky": color.rgb(110, 175, 220), "ground": color.rgb(195, 150, 90)},
+        {"name": "STAGE 2: ATLAS INTERCEPT", "targets": 18, "enemy_speed": 22, "sky": color.rgb(215, 130, 75),  "ground": color.rgb(155, 105, 65)},
+        {"name": "STAGE 3: NIGHT STORM",     "targets": 24, "enemy_speed": 36, "sky": color.rgb(18, 28, 48),    "ground": color.rgb(45, 55, 65)},
+    ]
+
+    random.seed(15)
+    Sky(color=STAGES[0]["sky"])
+
+    # تقليل الكثافة لتفادي بطء سطح المكتب (بدلاً من 250 كياناً منفرداً)
+    ground = Entity(
+        model='plane', scale=(1400, 1, 1400), position=(0, -10, 0),
+        color=STAGES[0]["ground"], texture='white_cube', texture_scale=(80, 80)
     )
 
-# Desert rocks
-for i in range(160):
-    Entity(
-        model='sphere',
-        position=(
-            random.randint(-500,500),
-            -8,
-            random.randint(-500,500)
-        ),
-        scale=random.uniform(1,5),
-        color=color.rgb(115,90,65)
-    )
+    env_entities = []
+    for _ in range(36):
+        env_entities.append(Entity(
+            model='cone',
+            position=(random.randint(-550, 550), -10, random.randint(-550, 550)),
+            scale=(random.randint(35, 95), random.randint(18, 65), random.randint(35, 95)),
+            color=color.rgb(120, 95, 70)
+        ))
 
-# PLAYER AIRCRAFT
-player = Entity(position=(0,35,0), rotation=(0,0,0))
-Entity(parent=player, model='cube', scale=(2,1,10), color=color.rgb(65,75,85))
-Entity(parent=player, model='cube', position=(0,0,0), scale=(13,0.3,2.5), color=color.rgb(75,85,95))
-Entity(parent=player, model='cube', position=(0,1,-4), scale=(0.4,2,2), color=color.dark_gray)
-Entity(parent=player, model='sphere', position=(0,0.8,2), scale=(1.2,0.8,2), color=color.azure)
-for x in [-0.7,0.7]:
-    Entity(parent=player, model='cylinder', position=(x,-0.4,-4), scale=(0.35,1.2,0.35), color=color.dark_gray)
+    # طائرة اللاعب + علم الجزائر على الذيل
+    player = Entity(position=(0, 35, 0), rotation=(0, 0, 0))
+    Entity(parent=player, model='cube', scale=(2.2, 1.1, 10.5), color=color.rgb(55, 68, 82))
+    Entity(parent=player, model='cube', position=(0, 0, 0), scale=(13.5, 0.32, 2.6), color=color.rgb(75, 90, 105))
+    Entity(parent=player, model='cube', position=(0, 1.2, -4.1), scale=(0.35, 2.4, 2.2),
+           texture=flag_tex if flag_tex else None, color=color.white if flag_tex else color.green)
+    Entity(parent=player, model='sphere', position=(0, 0.85, 2.2), scale=(1.2, 0.8, 2.2), color=color.azure)
+    for x in (-0.75, 0.75):
+        Entity(parent=player, model='cylinder', position=(x, -0.35, -4.2), scale=(0.38, 1.2, 0.38), color=color.dark_gray)
 
-# Camera
-camera.position=(0,45,-35)
-camera.fov=90
+    camera.fov = 85
 
-# Targets
-targets=[]
-for i in range(25):
-    t=Entity(
-        model='cube',
-        position=(random.randint(-300,300), random.randint(10,100), random.randint(80,500)),
-        scale=(8,8,8),
-        color=color.red,
-        collider='box'
-    )
-    targets.append(t)
+    state = {"stage": 0, "score": 0, "speed": 110.0, "laser_cd": 0.0, "missile_cd": 0.0, "cleared": False}
+    targets = []
+    projectiles = []
 
-# HUD
-score=0
-speed=100
-laser_cooldown=0
-missile_cooldown=0
+    def spawn_stage(idx):
+        for t in targets:
+            destroy(t)
+        targets.clear()
+        cfg = STAGES[idx]
+        ground.color = cfg["ground"]
+        window.color = cfg["sky"]
+        for _ in range(cfg["targets"]):
+            t = Entity(
+                model='cube',
+                position=(random.randint(-320, 320), random.randint(15, 110), player.z + random.randint(140, 520)),
+                scale=(8, 5, 10),
+                color=color.red if idx == 0 else (color.orange if idx == 1 else color.magenta)
+            )
+            t.drift = random.choice([-1, 1]) * cfg["enemy_speed"]
+            targets.append(t)
+        banner.text = cfg["name"]
+        banner.color = color.yellow
+        invoke(setattr, banner, 'text', '', delay=3.0)
 
-hud=Text(text='', position=(-0.85,0.45), scale=1.2, color=color.white)
-message=Text(text='SKY WARRIOR 3D', position=(-0.15,0.43), scale=1.5, color=color.yellow)
+    hud = Text(text='', position=(-0.86, 0.46), scale=1.15, color=color.white)
+    banner = Text(text='', position=(-0.35, 0.25), scale=2.0, color=color.yellow)
 
-projectiles=[]
+    spawn_stage(0)
 
-def fire_laser():
-    global laser_cooldown
-    if laser_cooldown>0: return
-    laser_cooldown=0.18
-    p=Entity(model='sphere', position=player.position+player.forward*6, scale=0.7, color=color.cyan)
-    p.velocity=player.forward*450
-    p.kind='laser'
-    p.life=3
-    projectiles.append(p)
+    def fire_laser():
+        if state["laser_cd"] > 0:
+            return
+        state["laser_cd"] = 0.16
+        if snd_laser:
+            snd_laser.play()
+        p = Entity(model='sphere', position=player.position + player.forward * 6.5, scale=0.8, color=color.cyan)
+        p.velocity = player.forward * 480
+        p.kind = 'laser'
+        p.life = 2.2
+        projectiles.append(p)
 
-def fire_missile():
-    global missile_cooldown
-    if missile_cooldown>0: return
-    missile_cooldown=1.2
-    p=Entity(model='cube', position=player.position+player.forward*5, scale=(0.5,0.5,2), color=color.orange)
-    p.velocity=player.forward*220
-    p.kind='missile'
-    p.life=6
-    projectiles.append(p)
+    def fire_missile():
+        if state["missile_cd"] > 0:
+            return
+        state["missile_cd"] = 1.0
+        if snd_missile:
+            snd_missile.play()
+        p = Entity(model='cube', position=player.position + player.forward * 5.5, scale=(0.55, 0.55, 2.4), color=color.orange)
+        p.velocity = player.forward * 250
+        p.kind = 'missile'
+        p.life = 4.5
+        projectiles.append(p)
 
-def input(key):
-    if key=='space': fire_laser()
-    if key=='f': fire_missile()
+    def input(key):
+        if key == 'space':
+            fire_laser()
+        elif key == 'f':
+            fire_missile()
+        elif key == 'escape':
+            application.quit()
 
-def update():
-    global speed,score,laser_cooldown,missile_cooldown
-    dt=time.dt
-    laser_cooldown=max(0,laser_cooldown-dt)
-    missile_cooldown=max(0,missile_cooldown-dt)
+    def update():
+        dt = min(time.dt, 0.05)  # يمنع القفزات والتعليق بعد تجمّد الإطار
+        state["laser_cd"] = max(0.0, state["laser_cd"] - dt)
+        state["missile_cd"] = max(0.0, state["missile_cd"] - dt)
 
-    if held_keys['w']: player.rotation_x-=45*dt
-    if held_keys['s']: player.rotation_x+=45*dt
-    if held_keys['a']: player.rotation_y-=65*dt
-    if held_keys['d']: player.rotation_y+=65*dt
-    if held_keys['q']: speed=max(30,speed-60*dt)
-    if held_keys['e']: speed=min(300,speed+60*dt)
+        if held_keys['w']: player.rotation_x -= 48 * dt
+        if held_keys['s']: player.rotation_x += 48 * dt
+        if held_keys['a']: player.rotation_y -= 70 * dt
+        if held_keys['d']: player.rotation_y += 70 * dt
+        if held_keys['q']: state["speed"] = max(40.0, state["speed"] - 70 * dt)
+        if held_keys['e']: state["speed"] = min(320.0, state["speed"] + 70 * dt)
 
-    player.position += player.forward*speed*dt
-    player.y=max(2,player.y)
+        player.position += player.forward * state["speed"] * dt
+        player.y = max(3.0, player.y)
 
-    desired=player.position-player.forward*35+Vec3(0,12,0)
-    camera.position=lerp(camera.position,desired,dt*3)
-    camera.look_at(player.position+player.forward*15)
+        # إعادة تدوير الجبال حول اللاعب للحفاظ على ثبات الأداء
+        for e in env_entities:
+            if e.z < player.z - 450:
+                e.z = player.z + random.randint(450, 750)
+                e.x = player.x + random.randint(-550, 550)
 
-    for p in projectiles[:]:
-        p.position += p.velocity*dt
-        p.life-=dt
-        for t in targets[:]:
-            if distance(p.position,t.position)<8:
-                destroy(t)
-                targets.remove(t)
+        desired = player.position - player.forward * 34 + Vec3(0, 11, 0)
+        camera.position = lerp(camera.position, desired, min(1.0, dt * 5))
+        camera.look_at(player.position + player.forward * 16)
+
+        for t in targets:
+            t.x += t.drift * dt
+            if abs(t.x - player.x) > 380:
+                t.drift *= -1
+
+        for p in projectiles[:]:
+            p.position += p.velocity * dt
+            p.life -= dt
+            hit = False
+            for t in targets[:]:
+                if distance(p.position, t.position) < 9.5:
+                    if snd_explode:
+                        snd_explode.play()
+                    destroy(t)
+                    targets.remove(t)
+                    state["score"] += 100 * (state["stage"] + 1)
+                    hit = True
+                    break
+            if hit or p.life <= 0:
                 destroy(p)
                 projectiles.remove(p)
-                score+=100
-                break
-        if p in projectiles and p.life<=0:
-            destroy(p)
-            projectiles.remove(p)
 
-    hud.text=f'SPEED: {int(speed)}\nSCORE: {score}\nTARGETS: {len(targets)}\nLASER: SPACE\nMISSILE: F\nFLIGHT: W S A D'
+        if not targets and not state["cleared"]:
+            if state["stage"] + 1 < len(STAGES):
+                state["stage"] += 1
+                spawn_stage(state["stage"])
+            else:
+                state["cleared"] = True
+                banner.text = "MISSION COMPLETE - DZ!"
+                banner.color = color.lime
 
-app.run()
+        hud.text = (
+            f"STAGE: {state['stage']+1}/3   SCORE: {state['score']}\n"
+            f"SPEED: {int(state['speed'])}   TARGETS: {len(targets)}\n"
+            f"SPACE: LASER | F: MISSILE | WASD: FLY | Q/E: SPEED"
+        )
+
+    app.run()
+
+if __name__ == "__main__":
+    main()
